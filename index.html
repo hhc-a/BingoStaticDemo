@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>單人 Bingo（橫線自動檢查）</title>
+<style>
+  body{margin:0;background:#f5ecdf;color:#203936;font:16px/1.6 "Microsoft JhengHei",system-ui,sans-serif}
+  .wrap{max-width:620px;margin:auto;padding:20px}
+  h1{text-align:center;margin:8px 0}
+  .row{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:12px 0}
+  .btn{border:0;background:#28746b;color:#fff;padding:10px 18px;border-radius:7px;font:inherit;cursor:pointer}
+  .btn.alt{background:#ddd0bb;color:#203936}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .latest{font-size:38px;font-weight:800;color:#a5452d;min-width:60px;text-align:center}
+  .status{text-align:center;font-weight:700;min-height:28px}
+  .result{text-align:center;font-size:20px;font-weight:800;color:#a5452d;min-height:32px}
+  .letters,.board{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;max-width:400px;margin:8px auto}
+  .letters{text-align:center;font-weight:800;color:#a5452d;font-size:20px}
+  .cell{border:1px solid #cab99f;background:#f1e7d7;border-radius:8px;aspect-ratio:1;
+        font-size:20px;font-weight:700;display:grid;place-items:center}
+  .cell.marked{background:#38776f;color:#fff;border-color:#38776f}
+  .cell.free{background:#e8c17b;color:#203936}
+  .cell.win{outline:4px solid #a5452d}
+  .numbers{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-top:8px}
+  .ball{width:34px;height:34px;border-radius:50%;background:#28746b;color:#fff;
+        display:grid;place-items:center;font-weight:700;font-size:14px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>單人 Bingo</h1>
+
+  <div class="row">
+    <button class="btn" id="draw">抽一個號碼</button>
+    <button class="btn alt" id="new">重新開局</button>
+    <span>最新號碼</span><span class="latest" id="latest">—</span>
+  </div>
+  <p class="status" id="message"></p>
+  <p class="result" id="winmsg"></p>
+
+  <div class="letters"><span>B</span><span>I</span><span>N</span><span>G</span><span>O</span></div>
+  <div class="board" id="board"></div>
+
+  <h3 style="text-align:center">已抽號碼</h3>
+  <div class="numbers" id="called"></div>
+</main>
+
+<script>
+/* ========== 1. 資料 ========== */
+// board[row][col] = { number, marked }，中間格是 FREE
+let board = [];
+// 已抽出的號碼
+let called = [];
+// 用來讓遊戲結束後不能再抽
+let gameOver = false;
+
+/* ========== 2. 產生盤面 ========== */
+// B 欄 1-15、I 欄 16-30、N 欄 31-45、G 欄 46-60、O 欄 61-75
+function createBoard() {
+  const newBoard = [];
+  for (let row = 0; row < 5; row++) {
+    newBoard.push([]);
+  }
+  for (let col = 0; col < 5; col++) {
+    // 這一欄的可用號碼先洗牌，再取前 5 個，確保同欄不重複
+    const pool = [];
+    for (let n = col * 15 + 1; n <= col * 15 + 15; n++) pool.push(n);
+    pool.sort(() => Math.random() - 0.5);
+    for (let row = 0; row < 5; row++) {
+      newBoard[row][col] = { number: pool[row], marked: false };
+    }
+  }
+  newBoard[2][2] = { number: "FREE", marked: true, free: true };
+  return newBoard;
+}
+
+/* ========== 3. 抽號 ========== */
+function drawNumber() {
+  const remaining = [];
+  for (let n = 1; n <= 75; n++) {
+    if (!called.includes(n)) remaining.push(n);
+  }
+  if (remaining.length === 0) return null;
+  return remaining[Math.floor(Math.random() * remaining.length)];
+}
+
+/* ========== 4. Bingo 檢查（目前只檢查橫線） ========== */
+// 回傳一個陣列，裡面是找到的連線，例如 [{ name:"第 1 橫排", cells:[[0,0],[0,1],...] }]
+// 之後要加直排、斜線，就在這個函式裡 "往下補" 就可以。
+function checkBingo() {
+  const wins = [];
+
+  // 檢查五條橫排
+  for (let row = 0; row < 5; row++) {
+    let allMarked = true;
+    for (let col = 0; col < 5; col++) {
+      if (!board[row][col].marked) {
+        allMarked = false;
+      }
+    }
+    if (allMarked) {
+      const cells = [];
+      for (let col = 0; col < 5; col++) cells.push([row, col]);
+      wins.push({ name: "第 " + (row + 1) + " 橫排", cells: cells });
+    }
+  }
+
+  // ▼▼▼ 想加直排、斜線，就貼在這裡（wins.push 的格式跟上面一樣） ▼▼▼
+
+  // 檢查五條直排
+  for (let col = 0; col < 5; col++) {
+    let allMarked = true;
+    for (let row = 0; row < 5; row++) {
+      if (!board[row][col].marked) {
+        allMarked = false;
+      }
+    }
+    if (allMarked) {
+      const cells = [];
+      for (let row = 0; row < 5; row++) cells.push([row, col]);
+      wins.push({ name: "第 " + (col + 1) + " 直排", cells: cells });
+    }
+  }
+
+  // 檢查左上到右下的斜線
+  let allMarked = true;
+  for (let i = 0; i < 5; i++) {
+    if (!board[i][i].marked) {
+      allMarked = false;
+    }
+  }
+  if (allMarked) {
+    const cells = [];
+    for (let i = 0; i < 5; i++) cells.push([i, i]);
+    wins.push({ name: "左上到右下斜線", cells: cells });
+  }
+
+  // 檢查右上到左下的斜線
+  allMarked = true;
+  for (let i = 0; i < 5; i++) {
+    if (!board[i][4 - i].marked) {
+      allMarked = false;
+    }
+  }
+  if (allMarked) {
+    const cells = [];
+    for (let i = 0; i < 5; i++) cells.push([i, 4 - i]);
+    wins.push({ name: "右上到左下斜線", cells: cells });
+  }
+
+  // ▲▲▲ 新增的檢查貼到這條線以上 ▲▲▲
+
+  return wins;
+}
+
+/* ========== 5. 畫面更新 ========== */
+function renderBoard(wins) {
+  // 把所有連線上的格子記起來，等一下加上紅框
+  const winSet = new Set();
+  wins.forEach(w => w.cells.forEach(([r, c]) => winSet.add(r + "," + c)));
+
+  const boardElement = document.getElementById("board");
+  boardElement.replaceChildren();
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 5; col++) {
+      const cell = board[row][col];
+      const square = document.createElement("div");
+      square.className = "cell"
+        + (cell.marked ? " marked" : "")
+        + (cell.free ? " free" : "")
+        + (winSet.has(row + "," + col) ? " win" : "");
+      square.textContent = cell.number;
+      boardElement.append(square);
+    }
+  }
+}
+
+function renderCalled() {
+  const list = document.getElementById("called");
+  list.replaceChildren();
+  called.forEach(n => {
+    const ball = document.createElement("span");
+    ball.className = "ball";
+    ball.textContent = n;
+    list.append(ball);
+  });
+}
+
+/* ========== 6. 按鈕動作 ========== */
+function startNewGame() {
+  board = createBoard();
+  called = [];
+  gameOver = false;
+  document.getElementById("latest").textContent = "—";
+  document.getElementById("message").textContent = "按「抽一個號碼」開始。";
+  document.getElementById("winmsg").textContent = "";
+  document.getElementById("draw").disabled = false;
+  renderCalled();
+  renderBoard([]);
+}
+
+document.getElementById("draw").onclick = () => {
+  if (gameOver) return;
+
+  const number = drawNumber();
+  if (number === null) {
+    document.getElementById("message").textContent = "75 顆球已抽完，請重新開局。";
+    return;
+  }
+  called.push(number);
+
+  // 盤面上有同號碼就標記
+  let hit = false;
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 5; col++) {
+      if (board[row][col].number === number) {
+        board[row][col].marked = true;
+        hit = true;
+      }
+    }
+  }
+
+  document.getElementById("latest").textContent = number;
+  document.getElementById("message").textContent = hit
+    ? "抽到 " + number + "，盤面有這個號碼！"
+    : "抽到 " + number + "，這張盤面沒有。";
+
+  // ★ 每抽一次就自動檢查 Bingo
+  const wins = checkBingo();
+  renderCalled();
+  renderBoard(wins);
+
+  if (wins.length > 0) {
+    document.getElementById("winmsg").textContent =
+      "🎉 BINGO！" + wins.map(w => w.name).join("、");
+    document.getElementById("draw").disabled = true;
+    gameOver = true;
+  }
+};
+
+document.getElementById("new").onclick = startNewGame;
+
+startNewGame();
+</script>
+</body>
+</html>
